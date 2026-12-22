@@ -1,8 +1,10 @@
 """Dead-man's switch check, run by GitHub Actions.
 
 Vengeance writes a UTC timestamp to the repo variable VM_HEARTBEAT every run of
-RemoteAccessWatch (15 min). This script reads it, and tells Telegram once when
-check-ins stop and once when they return. The "already alerted" flag lives in
+RemoteAccessWatch. This script reads it, and tells Telegram once when check-ins
+stop, once a day while they stay stopped, and once when they return. It is the
+slow backup: GitHub starts it every 6 hours or so. The fast alarm is
+api/cron/deadman.js in slack-agent-jimmy. The "already alerted" flag lives in
 state.json, committed by the workflow only when it changes.
 
 Env: VARS_JSON (all repo variables), BOT_TOKEN, CHAT_ID, STALE_MIN,
@@ -12,7 +14,7 @@ Env: VARS_JSON (all repo variables), BOT_TOKEN, CHAT_ID, STALE_MIN,
 import json
 import os
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 var_name = os.environ.get("VAR_NAME") or "VM_HEARTBEAT"
@@ -44,11 +46,12 @@ def send(text: str) -> None:
         assert resp.status == 200, resp.status
 
 
-if stale and not state["down"]:
-    send(f"{prefix}\U0001F534 remote-access: DEAD - Vengeance has not checked in for "
+last_sent = datetime.fromisoformat(state.get("sent") or now.isoformat())
+if stale and (not state["down"] or now - last_sent >= timedelta(hours=24)):
+    send(f"{prefix}\U0001F534 remote-access: {'still ' if state['down'] else ''}DEAD - Vengeance has not checked in for "
          f"{age_min:.0f} min (last {beat}). Power, home internet or Windows is down. "
          "See routines/remote-access-watch/Abroad-Runbook.md.")
-    state = {"down": True, "since": beat}
+    state = {"down": True, "since": beat, "sent": now.isoformat()}
 elif not stale and state["down"]:
     send(f"{prefix}\U0001F7E2 remote-access: back - Vengeance checked in again "
          f"(it was silent since {state['since']}).")
